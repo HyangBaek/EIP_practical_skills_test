@@ -195,6 +195,14 @@ details.cgroup>summary:after{content:'▾';margin-left:auto;color:var(--muted)}d
 @media (prefers-reduced-motion:reduce){.fc3d>.fc{transition:none}}
 
 #cardbar{gap:6px}#cardbar .btn{white-space:nowrap;padding:8px 4px;font-size:14.5px}#cardbar .btn.text{padding:8px 6px}
+
+/* 면접 모드 */
+.iv-q{font-family:"Jua","Gowun Dodum",sans-serif;font-size:21px;line-height:1.45;margin:4px 0 6px}
+.iv-a{font-size:15.5px;line-height:1.75}
+.iv-mine{white-space:pre-wrap;background:var(--chip);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:15px}
+details.iv-f{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px;background:var(--card)}details.iv-f summary{cursor:pointer;font-weight:600}details.iv-f p{margin:8px 0 0;line-height:1.7}
+#ivStory{min-height:110px}#ivAns{min-height:150px}
+#ivBar .btn{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -222,6 +230,7 @@ details.cgroup>summary:after{content:'▾';margin-left:auto;color:var(--muted)}d
 </nav>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="fileIn" class="hidden" multiple>
+<script src="interview-data.js"></script>
 
 <script>/**
  * marked v12.0.2 - a markdown parser
@@ -2728,6 +2737,7 @@ let study={view:'home',sc:0,q:'',card:null};
 function renderStudy(){
   const v=$('#v-study');document.body.classList.remove('solving');renderHeader();
   if(study.view==='cards')return renderCards();
+  if(study.view==='interview')return renderInterview();
   const all=concepts(),fq=conceptFreq(),st=studyStats(all),now=Date.now();
   const due=all.filter(c=>isDue(c.id,now));
   if(study.view==='scope'&&study.sc)return renderScope();
@@ -2736,7 +2746,7 @@ function renderStudy(){
       <div class="sub">출제기준 12개 항목, 개념 ${all.length}개가 들어 있어요. AI 요청 없이 오프라인으로 공부합니다.</div></div>${cat('think','hero-cat')}</div>
     <div class="stats"><div><b>${st.m}</b>외운 개념</div><div><b>${due.length}</b>오늘 복습</div><div><b>${all.length-st.seen}</b>새 개념</div></div>
     <div class="row"><button class="btn pri" id="sDue" ${due.length?'':'disabled'}>오늘 복습 ${due.length}장</button><button class="btn" id="sHot">빈출 개념 20장</button></div>
-    <div class="row" style="margin-top:8px"><button class="btn" id="sQuiz">개념 퀴즈 20문항</button><button class="btn" id="sInterview">면접 모드</button></div></div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="sQuiz">개념 퀴즈 20문항</button>${Array.isArray(window.INTERVIEW)?'<button class="btn" id="sInterview">면접 모드</button>':''}</div></div>
   <div class="card"><input id="sSearch" placeholder="개념 검색 (예: 결합도, OSPF, 경계값)" value="${esc(study.q)}" autocomplete="off">
     ${q?`<div class="clist" style="margin-top:10px">${hits.length?hits.map(conceptHtml).join(''):'<p class="muted">찾는 개념이 없어요.</p>'}</div>`:''}</div>
   <div class="card"><b>출제범위별 학습</b><p class="muted" style="margin:2px 0 8px">막대는 외운 개념 비율, 오른쪽 숫자는 기출에 나온 횟수예요.</p>
@@ -2745,7 +2755,7 @@ function renderStudy(){
   $('#sDue').onclick=()=>startCards(due.map(c=>c.id),'오늘 복습');
   $('#sHot').onclick=()=>{const l=all.slice().sort((a,b)=>(!!stOf(a.id))-(!!stOf(b.id))||(fq[b.id]||0)-(fq[a.id]||0)).slice(0,20);startCards(l.map(c=>c.id),'빈출 개념')};
   $('#sQuiz').onclick=()=>startConceptQuiz(all,'전체');
-  $('#sInterview').onclick=()=>{location.href='interview.html'}; // 면접 모드: interview.html + interview-data.js
+  {const b=$('#sInterview');if(b)b.onclick=()=>openInterview()} // 면접 모드: 학습 탭 안에서 열림(질문은 interview-data.js)
   const si=$('#sSearch');si.oninput=()=>{study.q=si.value;clearTimeout(si._t);si._t=setTimeout(()=>{renderStudy();const n=$('#sSearch');n.focus();n.setSelectionRange(n.value.length,n.value.length)},300)};
   v.querySelectorAll('[data-sc]').forEach(b=>b.onclick=()=>{study.view='scope';study.sc=+b.dataset.sc;renderStudy();window.scrollTo(0,0)});
   bindConcepts(v);
@@ -2818,6 +2828,97 @@ async function fetchMoreConcepts(sc){
   const list=(Array.isArray(arr)?arr:[]).filter(x=>x&&x.t&&x.d&&!have.includes(x.t)).map(x=>({id:'ca'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),sc,g:String(x.g||'AI 보강'),t:String(x.t),en:[].concat(x.en||[]).map(String).filter(Boolean),d:String(x.d),k:[].concat(x.k||[]).map(String).filter(Boolean),p:String(x.p||'')}));
   if(!list.length)throw new Error('새 개념을 받지 못했어요. 잠시 뒤 다시 눌러 보세요.');
   S.conceptsAI=(S.conceptsAI||[]).concat(list);await DB.set('concepts_ai',S.conceptsAI);resetConceptCache();return list.length;
+}
+/* ================= 면접 모드 (학습 탭 안 화면) ================= */
+// 질문은 interview-data.js(window.INTERVIEW). 기록은 IndexedDB 'interview' 키(S.interview), 형식은 예전 interview.html과 같다
+const IVQ=()=>Array.isArray(window.INTERVIEW)?window.INTERVIEW:[];
+const IV_DAYS=[0,1,2,4,8,16];
+let iv={v:'home',ses:null};
+const ivRec=id=>S.interview[id]||(S.interview[id]={box:0,next:0});
+const ivDue=q=>{const r=S.interview[q.id];return !!(r&&r.box&&r.next<=Date.now())},ivFresh=q=>!(S.interview[q.id]&&S.interview[q.id].box),ivKnown=q=>!!(S.interview[q.id]&&S.interview[q.id].box>=3);
+const ivSave=async()=>{try{await DB.set('interview',S.interview);return true}catch(e){return false}};
+const ivOrder=l=>[...l.filter(ivDue),...l.filter(ivFresh),...l.filter(q=>!ivDue(q)&&!ivFresh(q))];
+function openInterview(){study.view='interview';iv={v:'home',ses:null};show('study');}
+function ivBack(){ // 안드로이드 뒤로가기·브라우저 뒤로가기: 면접 안쪽 화면이면 면접 홈, 면접 홈이면 학습 홈
+  if(study.view!=='interview')return false;
+  if(iv.v!=='home'){iv={v:'home',ses:null};renderStudy();return true}
+  study.view='home';renderStudy();return true}
+function renderInterview(){
+  const v=$('#v-study'),Q=IVQ();
+  if(!Q.length){v.innerHTML='<div class="card empty-state"><b>면접 질문 파일이 없어요.</b>interview-data.js를 www 폴더에 넣어 주세요.<div class="row"><button class="btn" id="ivH">학습 홈으로</button></div></div>';$('#ivH').onclick=()=>{study.view='home';renderStudy()};return}
+  if(iv.v==='ask')return ivAsk();if(iv.v==='answer')return ivAnswer();if(iv.v==='done')return ivDone();if(iv.v==='stories')return ivStories();
+  document.body.classList.remove('solving');
+  const d=Q.filter(ivDue),n=Q.filter(ivFresh),st=Q.filter(q=>(S.interview[q.id]||{}).story),cats=[...new Set(Q.map(q=>q.c))];
+  v.innerHTML=`<div class="card hero"><div class="hero-top"><div><h2>면접 <em>모드</em></h2>
+      <div class="sub">말로 설명하는 연습이에요. 먼저 소리 내어 답하고, 모범 답안과 비교해 보세요.</div></div>${cat('point','hero-cat')}</div>
+    <div class="stats"><div><b>${Q.length-n.length}</b>연습함</div><div><b>${Q.filter(ivKnown).length}</b>익힘</div><div><b>${d.length}</b>오늘 복습</div></div>
+    <div class="row"><button class="btn pri" id="ivNew" ${n.length?'':'disabled'}>새 질문 3개</button><button class="btn" id="ivDue" ${d.length?'':'disabled'}>오늘 복습 ${d.length}개</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="ivCmp">비교 질문만</button><button class="btn" id="ivSt">내 사례 ${st.length}개</button></div></div>
+  <div class="card"><div class="sesbar"><span>분야별 질문</span><button class="btn sm" id="ivHome">← 학습 홈</button></div>
+    <div class="scopes">${cats.map((c,i)=>{const l=Q.filter(q=>q.c===c),k=l.filter(ivKnown).length;return `<button class="scope-row" data-ivc="${i}"><span class="no">${i+1}</span><span class="nm">${esc(c)}<small>${k}/${l.length} 익힘${l.filter(ivDue).length?` · 복습 ${l.filter(ivDue).length}`:''}</small><span class="bar"><i style="width:${Math.round(k/l.length*100)}%"></i></span></span><span class="fq">${l.length}</span></button>`}).join('')}</div></div>`;
+  $('#ivNew').onclick=()=>ivStart(n.slice(0,3),'새 질문');$('#ivDue').onclick=()=>ivStart(d,'오늘 복습');
+  $('#ivCmp').onclick=()=>ivStart(ivOrder(Q.filter(q=>q.t)),'비교 질문');$('#ivSt').onclick=()=>{iv.v='stories';renderStudy();window.scrollTo(0,0)};
+  $('#ivHome').onclick=()=>{study.view='home';renderStudy();window.scrollTo(0,0)};
+  v.querySelectorAll('[data-ivc]').forEach(b=>b.onclick=()=>ivStart(ivOrder(Q.filter(q=>q.c===cats[b.dataset.ivc])),cats[b.dataset.ivc]));
+}
+function ivStart(l,label){if(!l.length)return toast('풀 질문이 없어요');iv={v:'ask',ses:{l,i:0,label,res:{know:0,unsure:0,again:0}}};renderStudy();window.scrollTo(0,0)}
+function ivHead(q){const s=iv.ses;return `<div class="qprog"><span class="num">${s.i+1} / ${s.l.length}</span><div class="bar" aria-hidden="true"><i style="width:${Math.round(s.i/s.l.length*100)}%"></i></div><button class="btn sm" id="ivEnd">그만</button></div>
+  <div class="qmeta">면접 모드 · ${esc(s.label)} · ${esc(q.c)}</div><div class="iv-q">${esc(q.q)}</div>`}
+function ivAsk(){
+  const v=$('#v-study'),s=iv.ses;if(s.i>=s.l.length){iv.v='done';return ivDone()}const q=s.l[s.i];document.body.classList.add('solving');
+  v.innerHTML=`<div class="card">${ivHead(q)}<label class="ans" for="ivAns">내 답 <span class="muted" style="font-weight:400">먼저 말로 답한 뒤 아는 만큼만 적으세요</span></label>
+    <textarea id="ivAns" placeholder="한 문장 정의 → 필요한 이유 → 겪은 사례 순서로">${esc((S.interview[q.id]||{}).draft||'')}</textarea></div>
+  <div class="actbar" id="ivBar"><button class="btn text" id="ivSkip">다음 ▶</button><button class="btn pri" id="ivShow">모범 답안 보기</button></div>`;
+  placeBars();
+  $('#ivEnd').onclick=()=>{iv.v='done';renderStudy()};
+  $('#ivSkip').onclick=()=>{s.i++;renderStudy();window.scrollTo(0,0)};
+  $('#ivShow').onclick=async()=>{const t=$('#ivAns').value.trim();s.cur=t;if(t){ivRec(q.id).ans=t;await ivSave()}iv.v='answer';renderStudy();window.scrollTo(0,0)};
+}
+function ivAnswer(){
+  const v=$('#v-study'),s=iv.ses,q=s.l[s.i],mine=s.cur||'';document.body.classList.add('solving');
+  v.innerHTML=`<div class="card">${ivHead(q)}
+    ${mine?`<h3 class="sec">내 답</h3><div class="iv-mine">${esc(mine)}</div>`:''}
+    <h3 class="sec">모범 답안</h3><div class="iv-a">${esc(q.a)}</div>
+    ${q.t?`<h3 class="sec">비교</h3><div class="md"><table><thead><tr>${q.t[0].map(x=>`<th scope="col">${esc(x)}</th>`).join('')}</tr></thead><tbody>${q.t.slice(1).map(r=>`<tr>${r.map((x,i)=>i?`<td>${esc(x)}</td>`:`<th scope="row">${esc(x)}</th>`).join('')}</tr>`).join('')}</tbody></table></div>`:''}
+    ${q.f&&q.f.length?`<h3 class="sec">꼬리 질문</h3>${q.f.map(f=>`<details class="iv-f"><summary>${esc(f[0])}</summary><p>${esc(f[1])}</p></details>`).join('')}`:''}
+    <h3 class="sec">내 실무 사례</h3><p class="muted" style="margin:0 0 6px">${esc(q.h||'')} 고객사 기밀은 빼고 적으세요.</p>
+    <textarea id="ivStory" aria-label="내 실무 사례">${esc((S.interview[q.id]||{}).story||'')}</textarea><p class="muted" role="status" id="ivSv" style="margin:4px 0 0"></p></div>
+  <div class="actbar" id="ivBar"><button class="btn" data-ivr="again">✕ 막힘</button><button class="btn" data-ivr="unsure">△ 애매</button><button class="btn pri" data-ivr="know">✓ 설명 가능</button></div>`;
+  placeBars();hl(v);
+  $('#ivEnd').onclick=async()=>{await keep();iv.v='done';renderStudy()};
+  let t;const box=$('#ivStory'),keep=async()=>{clearTimeout(t);const r=ivRec(q.id),x=box.value.trim();if((r.story||'')===x)return;r.story=x;r.sAt=Date.now();const ok=await ivSave(),e=$('#ivSv');if(e)e.textContent=ok?'저장됨':'저장하지 못했습니다. 내용을 복사해 두세요.'};
+  box.oninput=()=>{clearTimeout(t);t=setTimeout(keep,500)};box.onblur=keep;
+  let moved=false;v.querySelectorAll('[data-ivr]').forEach(b=>b.onclick=async()=>{if(moved)return;moved=true;await keep();
+    const res=b.dataset.ivr,r=ivRec(q.id),now=Date.now();r.last=now;
+    if(res==='know'){r.box=Math.min(5,(r.box||0)+1);r.next=now+IV_DAYS[r.box]*864e5-6e4}else if(res==='again'){r.box=1;r.next=now}else{r.box=Math.max(1,r.box||0);r.next=now+432e5}
+    await ivSave();s.res[res]++;s.i++;s.cur='';iv.v='ask';renderStudy();window.scrollTo(0,0)});
+}
+function ivDone(){
+  const v=$('#v-study'),r=iv.ses?iv.ses.res:{know:0,unsure:0,again:0},n=r.know+r.unsure+r.again;document.body.classList.remove('solving');
+  if(!n){iv={v:'home',ses:null};return renderInterview()}
+  const rate=r.know/n;
+  v.innerHTML=`<div class="card"><div class="done-head"><div><b>면접 연습 끝</b><div class="done-msg">${rate>=.8?'설명이 술술 나오네요.':rate>=.5?'절반 넘게 설명했어요.':'막힌 질문은 오늘 다시 나와요.'}</div><p class="muted" style="margin:0">${esc(iv.ses.label)} · ${n}개</p></div>${cat(rate>=.8?'happy':rate>=.5?'smug':'sad','done-cat')}</div>
+    <div class="stats"><div><b>${r.know}</b>설명 가능</div><div><b>${r.unsure}</b>애매</div><div><b>${r.again}</b>막힘</div></div>
+    <p class="muted" style="margin:10px 0 0">막힌 질문은 오늘 복습에 바로 나오고, 애매한 질문은 반나절 뒤에 나옵니다.</p>
+    <div class="row"><button class="btn pri" id="ivDH">면접 모드 처음으로</button></div></div>`;
+  $('#ivDH').onclick=()=>{iv={v:'home',ses:null};renderStudy();window.scrollTo(0,0)};
+}
+function ivStories(){
+  const v=$('#v-study'),Q=IVQ(),l=Q.filter(q=>(S.interview[q.id]||{}).story);document.body.classList.remove('solving');
+  v.innerHTML=`<div class="card"><div class="sesbar"><span>내 사례 모아보기 · ${l.length}개</span><button class="btn sm" id="ivSH">← 면접 모드</button></div>
+    ${l.length?l.map(q=>`<h3 class="sec">${esc(q.q)}</h3><div class="iv-mine">${esc(S.interview[q.id].story)}</div>`).join(''):'<div class="empty-state">'+cat('smug','empty-cat')+'<b>아직 적은 사례가 없어요.</b>질문에 답한 뒤 내 실무 사례 칸에 적으면 여기에 모입니다.</div>'}
+    ${l.length?'<div class="row"><button class="btn pri" id="ivCp">전체 복사</button></div>':''}<p class="muted" role="status" id="ivCs"></p></div>
+  <div class="card"><b>기록 옮기기</b><p class="muted" style="margin:4px 0 8px">Drive 백업에도 면접 기록이 함께 들어갑니다. 이 칸은 백업 없이 직접 옮길 때 씁니다. 같은 질문은 더 최근 기록이 남습니다.</p>
+    <textarea id="ivIo" aria-label="기록 데이터"></textarea><div class="row"><button class="btn" id="ivEx">내보내기</button><button class="btn" id="ivIm">붙여넣고 합치기</button></div><p class="muted" role="status" id="ivIs"></p></div>`;
+  const copy=async(x,e)=>{try{await navigator.clipboard.writeText(x);e.textContent='복사했습니다.'}catch(_){e.textContent='자동 복사가 막혀 있습니다. 내용을 길게 눌러 복사하세요.'}};
+  $('#ivSH').onclick=()=>{iv={v:'home',ses:null};renderStudy();window.scrollTo(0,0)};
+  const cp=$('#ivCp');if(cp)cp.onclick=()=>copy(l.map(q=>q.q+'\n'+S.interview[q.id].story).join('\n\n'),$('#ivCs'));
+  $('#ivEx').onclick=()=>{$('#ivIo').value=JSON.stringify({app:'jcg-interview',r:S.interview});$('#ivIo').select();copy($('#ivIo').value,$('#ivIs'))};
+  $('#ivIm').onclick=async()=>{try{const j=JSON.parse($('#ivIo').value);if(j.app!=='jcg-interview'||!j.r||typeof j.r!=='object')throw 0;let n=0;
+    for(const q of Q){const x=j.r[q.id];if(!x||typeof x!=='object')continue;const c=ivRec(q.id);n++;
+      if((+x.last||0)>(c.last||0)){c.box=Math.max(0,Math.min(5,Math.floor(+x.box)||0));c.next=+x.next||0;c.last=+x.last;if(x.ans)c.ans=String(x.ans)}
+      if((+x.sAt||0)>(c.sAt||0)){c.story=String(x.story||'');c.sAt=+x.sAt}}
+    const ok=await ivSave();ivStories();$('#ivIs').textContent=ok?`${n}개 질문의 기록을 합쳤습니다.`:'저장하지 못했습니다.'}catch(e){$('#ivIs').textContent='면접 모드에서 내보낸 데이터가 아닙니다.'}};
 }
 function renderSet(){
   const s=S.settings,v=$('#v-set');
@@ -2940,10 +3041,10 @@ window.addEventListener('offline',()=>{renderHeader();toast('오프라인입니�
 /* 풀이 중 뒤로 가기: 앱을 나가지 않고 풀이를 끝내거나 이전 화면으로 */
 function pushSolveState(){try{if(!history.state||!history.state.solving)history.pushState({solving:1},'')}catch(e){}}
 function leaveSolving(){if(S.reviewBack){afterAnswer();return true}if(S.session){endSession();return true}return false}
-window.addEventListener('popstate',()=>{if(document.body.classList.contains('solving'))leaveSolving()});
-window.onAndroidBack=()=>{if(document.body.classList.contains('solving'))return leaveSolving();if(S.view!=='solve'){show('solve');return true}return false};
+window.addEventListener('popstate',()=>{if(S.view==='study'&&study.view==='interview'&&iv.v!=='home'){ivBack();return}if(document.body.classList.contains('solving'))leaveSolving()});
+window.onAndroidBack=()=>{if(S.view==='study'&&study.view==='interview')return ivBack();if(document.body.classList.contains('solving'))return leaveSolving();if(S.view!=='solve'){show('solve');return true}return false};
 
-(async()=>{await load();applyTheme();show('solve');autoSync().catch(()=>{})})();
+(async()=>{await load();applyTheme();if(location.hash==='#interview'){history.replaceState(null,'',location.pathname);openInterview()}else show('solve');autoSync().catch(()=>{})})();
 if('serviceWorker' in navigator&&location.hostname!=='appassets.androidplatform.net'&&(location.protocol==='https:'||location.hostname==='localhost')){const had=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js').then(r=>r.update()).catch(()=>{});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!window.__reloaded){window.__reloaded=true;location.reload()}})}
 window.blankItems=blankItems;window.$=$;window.__jcg={concepts,conceptQs,conceptFreq,bankFor,study:()=>study,subjectOf,scopeItems,md,convertTex,splitKw,expandKw,parseMarkdown,autoGrade,detectType,normalizeJson,S};
 </script>
