@@ -1466,6 +1466,7 @@ async function load(){
   S.files = (await DB.get('files'))||{};
   S.study = (await DB.get('study'))||{};
   S.conceptsAI = (await DB.get('concepts_ai'))||[];
+  S.interview = (await DB.get('interview'))||{}; // 면접 모드 기록(interview.html이 저장)
   S.settings = {...DEFAULT_SETTINGS,...((await DB.get('settings'))||{})};
   {let ch=0;const fix=q=>{const k0=JSON.stringify(q.keywords||[]);if(!q.aiExp&&!q.restored&&q.origin!=='ai'&&q.summary)q.keywords=autoKw(q.answer);q.keywords=expandKw(q.keywords);if(JSON.stringify(q.keywords)!==k0)ch++;
       if(q.aiExp||q.restored||q.origin==='ai'){const e0=q.explanation;q.explanation=sanitizeExpl(q.explanation);if(q.explanation!==e0)ch++}
@@ -2614,7 +2615,7 @@ async function openScan(box){
 // 백업 파일 하나(jcg_trainer_backup.json)에 기출·AI 문제·풀이 기록·파일 목록을 담는다. API 키는 넣지 않는다.
 const GDRIVE={token:null,exp:0,file:'jcg_trainer_backup.json',scope:'https://www.googleapis.com/auth/drive.file'};
 function backupData(){const st=Object.assign({},S.settings);['apiKey','lastSession','driveClientId','aiBlock'].forEach(k=>delete st[k]);
-  return {app:'jcg-trainer',ver:1,at:Date.now(),bank:S.bank,ai:S.ai,progress:S.progress,files:S.files,settings:st,study:S.study,conceptsAI:S.conceptsAI}}
+  return {app:'jcg-trainer',ver:1,at:Date.now(),bank:S.bank,ai:S.ai,progress:S.progress,files:S.files,settings:st,study:S.study,conceptsAI:S.conceptsAI,interview:S.interview}}
 async function restoreBackup(j){
   if(!j||j.app!=='jcg-trainer')throw new Error('정처기 트레이너 백업 파일이 아닙니다.');
   const merge=(a,b)=>{const m=new Map(a.map(q=>[q.id,q]));let n=0;for(const q of b||[])if(q&&q.id&&!m.has(q.id)){m.set(q.id,q);n++}return [[...m.values()],n]};
@@ -2623,6 +2624,9 @@ async function restoreBackup(j){
   S.bank=nb;S.ai=na;S.files=Object.assign({},j.files||{},S.files);
   for(const [id,x] of Object.entries(j.study||{})){const c=S.study[id];if(!c||(x.last||0)>(c.last||0)){S.study[id]=x;pc++}}
   {const have=new Set((S.conceptsAI||[]).map(c=>c.id));S.conceptsAI=(S.conceptsAI||[]).concat((j.conceptsAI||[]).filter(c=>c&&c.id&&!have.has(c.id)));await DB.set('concepts_ai',S.conceptsAI);await saveStudy();resetConceptCache()}
+  {const cur=(await DB.get('interview'))||{};for(const [id,x] of Object.entries(j.interview||{})){if(!x||typeof x!=='object')continue;const c=cur[id];if(!c){cur[id]=x;pc++;continue}
+    if((+x.last||0)>(c.last||0)){Object.assign(c,{box:x.box,next:x.next,last:x.last});if(x.ans)c.ans=x.ans;pc++}if((+x.sAt||0)>(c.sAt||0)){c.story=x.story||'';c.sAt=x.sAt}}
+   S.interview=cur;await DB.set('interview',cur)}
   const rs=j.settings||{};if(!S.settings.scope&&rs.scope)S.settings.scope=rs.scope;
   await saveBank();await saveAI();await saveProg();await saveFiles();await saveSet();
   return {addB,addA,pc,at:j.at};
@@ -2732,7 +2736,7 @@ function renderStudy(){
       <div class="sub">출제기준 12개 항목, 개념 ${all.length}개가 들어 있어요. AI 요청 없이 오프라인으로 공부합니다.</div></div>${cat('think','hero-cat')}</div>
     <div class="stats"><div><b>${st.m}</b>외운 개념</div><div><b>${due.length}</b>오늘 복습</div><div><b>${all.length-st.seen}</b>새 개념</div></div>
     <div class="row"><button class="btn pri" id="sDue" ${due.length?'':'disabled'}>오늘 복습 ${due.length}장</button><button class="btn" id="sHot">빈출 개념 20장</button></div>
-    <div class="row" style="margin-top:8px"><button class="btn" id="sQuiz">개념 퀴즈 20문항</button></div></div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="sQuiz">개념 퀴즈 20문항</button><button class="btn" id="sInterview">면접 모드</button></div></div>
   <div class="card"><input id="sSearch" placeholder="개념 검색 (예: 결합도, OSPF, 경계값)" value="${esc(study.q)}" autocomplete="off">
     ${q?`<div class="clist" style="margin-top:10px">${hits.length?hits.map(conceptHtml).join(''):'<p class="muted">찾는 개념이 없어요.</p>'}</div>`:''}</div>
   <div class="card"><b>출제범위별 학습</b><p class="muted" style="margin:2px 0 8px">막대는 외운 개념 비율, 오른쪽 숫자는 기출에 나온 횟수예요.</p>
@@ -2741,6 +2745,7 @@ function renderStudy(){
   $('#sDue').onclick=()=>startCards(due.map(c=>c.id),'오늘 복습');
   $('#sHot').onclick=()=>{const l=all.slice().sort((a,b)=>(!!stOf(a.id))-(!!stOf(b.id))||(fq[b.id]||0)-(fq[a.id]||0)).slice(0,20);startCards(l.map(c=>c.id),'빈출 개념')};
   $('#sQuiz').onclick=()=>startConceptQuiz(all,'전체');
+  $('#sInterview').onclick=()=>{location.href='interview.html'}; // 면접 모드: interview.html + interview-data.js
   const si=$('#sSearch');si.oninput=()=>{study.q=si.value;clearTimeout(si._t);si._t=setTimeout(()=>{renderStudy();const n=$('#sSearch');n.focus();n.setSelectionRange(n.value.length,n.value.length)},300)};
   v.querySelectorAll('[data-sc]').forEach(b=>b.onclick=()=>{study.view='scope';study.sc=+b.dataset.sc;renderStudy();window.scrollTo(0,0)});
   bindConcepts(v);
